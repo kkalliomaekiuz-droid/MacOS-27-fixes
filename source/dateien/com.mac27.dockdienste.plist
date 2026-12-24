@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>com.mac27.dockdienste</string>
+<key>ProgramArguments</key><array><string>/Library/Mac27-Diagnose/dockdienste</string></array>
+<key>RunAtLoad</key><true/>
+<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+<key>StandardOutPath</key><string>/Library/Mac27-Diagnose/dockdienste.log</string>
+<key>StandardErrorPath</key><string>/Library/Mac27-Diagnose/dockdienste.log</string>
+</dict></plist>
