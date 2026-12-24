@@ -1,7 +1,7 @@
 #!/bin/bash
-# App "MacOS 27 fixes": Dock-Rechtsklick, Menueleiste, Symbole, Kontrollzentrum und Finder
+# App "MacOS 27 fixes": Dock-Rechtsklick, Menueleiste, Symbole, Kontrollzentrum, Finder und Vorschau
 . "$(dirname "$0")/gemeinsam.sh"
-ALLE="dock menue symbole finder"
+ALLE="dock menue symbole finder vorschau"
 HX=Contents/XPCServices/DockHelper.xpc/Contents; TD=/System/Library/CoreServices/Dock.app/$HX
 dock_gut() { codesign -v --deep "$D/Mac27Dock.app" 2>/dev/null && gleich "$F/dockbruecke.dylib" "$D/Mac27Dock.app/$HX/MacOS/dockbruecke.dylib"; }
 dienst_an() { ordner "$D"; ein "$F/dockdienste" "$D/dockdienste" 755; ein "$F/com.mac27.dockdienste.plist" "$LD/com.mac27.dockdienste.plist" 644; }
@@ -28,4 +28,8 @@ zurueck_symbole() { weg "$LA/com.mac27.symbole.plist"; weg "$LD/com.mac27.symbol
 status_finder() { z gleich "$F/rbdest.dylib" "$N/lib/rbdest.dylib"; z gleich "$F/rb-cpu-default" "$N/a2x/rb-cpu-default"; zk env_da Finder ControlCenter loginwindow; stand finder $J $G; }
 installieren_finder() { hilfe_an; ein "$F/rb-cpu-default" "$N/a2x/rb-cpu-default" 644; env_an Finder loginwindow ControlCenter; }
 zurueck_finder() { env_aus Finder loginwindow ControlCenter; weg "$N/a2x/rb-cpu-default"; }
+SV="$N/lib/spatialvorschau.dylib" # eigener Ersatz fuer Apples SpatialPreview (Vision Pro), das es auf 27 nur fuer ARM gibt; rbdest.dylib traegt ihn in der Vorschau ein
+status_vorschau() { z gleich "$F/rbdest.dylib" "$N/lib/rbdest.dylib"; z gleich "$F/spatialvorschau.dylib" "$SV"; zk env_da Preview; stand vorschau $J $G; }
+installieren_vorschau() { hilfe_an; ein "$F/spatialvorschau.dylib" "$SV" 755; env_an Preview; }
+zurueck_vorschau() { env_aus Preview; weg "$SV"; }
 lauf

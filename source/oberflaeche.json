@@ -1,6 +1,7 @@
-{"titel": "MacOS 27 fixes", "satz": "Fixes the Dock, menus and icons on macOS 27", "motor": "motor-oberflaeche.sh", "kdk": false, "symbol": "dock.rectangle",
+{"titel": "MacOS 27 fixes", "satz": "Fixes the Dock, menus, icons, Finder and Preview on macOS 27", "motor": "motor-oberflaeche.sh", "kdk": false, "symbol": "dock.rectangle",
 "teile":[
 {"id": "dock", "name": "Dock right-click", "text": "Takes the Dock menu from your Tahoe, with a glass background", "symbol": "dock.rectangle"},
 {"id": "menue", "name": "Menu bar", "text": "Menus open at once instead of after seconds", "symbol": "menubar.rectangle"},
 {"id": "symbole", "name": "Icons", "text": "App icons load in the Dock and in System Settings", "symbol": "square.grid.3x3.fill"},
-{"id": "finder", "name": "Control Center and Finder", "text": "Control Center opens, Finder and login no longer crash", "symbol": "switch.2"}]}
+{"id": "finder", "name": "Control Center and Finder", "text": "Control Center opens, Finder, Trash and login no longer crash", "symbol": "switch.2"},
+{"id": "vorschau", "name": "Preview", "text": "Preview opens images and PDFs instead of crashing", "symbol": "doc.text.image"}]}
