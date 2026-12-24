@@ -8,7 +8,8 @@ Not made by or affiliated with NullMoth, Apple or AMD.
 - Dock: the right-click menu opens again, with the correct background and position
 - Menus: menus open faster, Control Center keeps working
 - Icons: no more blank or white icons
-- Finder: no crash when opening folders
+- Finder: no crash when opening folders or the Trash
+- Preview: opens images and PDFs instead of crashing
 
 ## Requirements
 - macOS 27.2 (26B123), installed with NullMoth's Liberator
@@ -24,7 +25,9 @@ So far this app has only been tested together with Mac27 Polaris on a Ryzen 7 57
 
 If macOS blocks the app: System Settings > Privacy & Security > Open Anyway.
 
-If you also use Mac27 Polaris, install that one first.
+If you also use Mac27 Polaris, install that one first and use the same version of both apps.
+
+To update, open the new version in Tahoe and click **Install** again.
 
 ## Undo
 Start Tahoe, open the app, choose the volume and click **Reset**. Replaced files are renamed, not deleted.
