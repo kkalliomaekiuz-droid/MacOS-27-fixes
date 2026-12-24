@@ -198,16 +198,85 @@ static void kontrollzentrum(void) {
   if (!m || method_getNumberOfArguments(m) != 6) { sag("Kontrollzentrum: AppKit unbekannt (%s)", t ? t : "-"); return; }
   sicht_alt = (sicht_)method_getImplementation(m); method_setImplementation(m, (IMP)sicht_neu); sag("Kontrollzentrum: Rueckmeldung eingebaut (%s)", t); }
 
+// ---- 7. Zusatzargumente ("..." in ObjC-Methoden)
+// a2x merkt sich je Klasse und Methode einen Aufrufplan, die Tabelle hat aber nur 4096 Plaetze. Ist sie voll (Finder nach einiger Zeit), nimmt es den allgemeinen Weg ueber
+// ffi_call, und der laesst die Zusatzargumente weg: der Hinweis "Papierkorb wirklich loeschen?" las dann Zufallswerte und stuerzte ab. Hier werden sie wie im Plan-Weg
+// vom ARM-Stapel dazugelegt (gleiche Bedingungen wie dort: hoechstens 8 feste Argumente, alle ganzzahlig oder Zeiger).
+#include <objc/runtime.h>
+#include <objc/message.h>
+#include <ffi/ffi.h>
+static int (*zv_)(void *); static uint64_t (*platz_)(uint64_t); static void *spf_; static _Atomic uintptr_t zvm_[4096]; static atomic_ulong zv_n;
+extern id objc_msgSendSuper2(void);
+typedef struct { void *(*holen)(void *); unsigned long k, o; } tlv_;
+static int zusatz(void *imp) { // Antwort je Methode merken: Adresse * 2 + Antwort
+  uintptr_t a = (uintptr_t)imp; _Atomic uintptr_t *p = &zvm_[(a >> 4 ^ a >> 16) & 4095]; uintptr_t w = atomic_load_explicit(p, memory_order_relaxed); if (w >> 1 == a) return w & 1;
+  int j = zv_(imp) != 0; atomic_store_explicit(p, a << 1 | (uintptr_t)j, memory_order_relaxed); return j; }
+static int glatt(const ffi_type *t) { return t->type == FFI_TYPE_POINTER || t->type == FFI_TYPE_INT || (t->type >= FFI_TYPE_UINT8 && t->type <= FFI_TYPE_SINT64); }
+static void mein_ffi(ffi_cif *c, void (*fn)(void), void *r, void **av) {
+  unsigned n = c->nargs; if (n < 3 || n > 8 || !av || c->rtype->type == FFI_TYPE_STRUCT || c->rtype->type == FFI_TYPE_LONGDOUBLE) goto normal;
+  for (unsigned i = 0; i < n; i++) if (!glatt(c->arg_types[i])) goto normal;
+  void *imp = (void *)fn; SEL s = *(SEL *)av[1];
+  if ((void *)fn == (void *)objc_msgSend) { id o = *(id *)av[0]; if (!o || !s) goto normal; imp = (void *)class_getMethodImplementation(object_getClass(o), s); }
+  else if ((void *)fn == (void *)objc_msgSendSuper2) { struct { id o; Class k; } *u = *(void **)av[0]; if (!u || !u->k || !s) goto normal; Class e = class_getSuperclass(u->k); if (!e) goto normal; imp = (void *)class_getMethodImplementation(e, s); }
+  if (!imp || !zusatz(imp)) goto normal;
+  { tlv_ *t = spf_; uint64_t sp = *(uint64_t *)t->holen(t); if (!sp || (sp & 7)) goto normal; uint64_t g = platz_(sp) / 8; unsigned m = g < 24 ? (unsigned)g : 24; if (!m) goto normal;
+    ffi_cif d; ffi_type *ty[32]; void *w[32]; uint64_t z[24]; memcpy(z, (void *)sp, 8 * m); for (unsigned i = 0; i < n; i++) { ty[i] = c->arg_types[i]; w[i] = av[i]; } for (unsigned i = 0; i < m; i++) { ty[n + i] = &ffi_type_uint64; w[n + i] = &z[i]; }
+    if (ffi_prep_cif_var(&d, c->abi, n, n + m, c->rtype, ty) != FFI_OK) goto normal;
+    if (!atomic_fetch_add(&zv_n, 1)) sag("Zusatzargumente: erster Aufruf ergaenzt (%s)", sel_getName(s));
+    ffi_call(&d, fn, r, w); return; }
+normal: ffi_call(c, fn, r, av); }
+static void *hostname_(const MH *h, intptr_t sl, const char *name) { // Adresse eines Namens in a2x selbst (auch Thread-Variablen, dort die Beschreibung)
+  const struct load_command *l = (void *)(h + 1); const struct symtab_command *st = 0; const struct segment_command_64 *le = 0;
+  for (uint32_t i = 0; i < h->ncmds; i++, l = (void *)((char *)l + l->cmdsize)) { if (l->cmd == LC_SYMTAB) st = (void *)l; if (l->cmd == LC_SEGMENT_64 && !strcmp(((struct segment_command_64 *)l)->segname, "__LINKEDIT")) le = (void *)l; }
+  if (!st || !le) return 0; char *b = (char *)(le->vmaddr + sl - le->fileoff); struct { uint32_t x; uint8_t t, s; uint16_t d; uint64_t v; } *sy = (void *)(b + st->symoff);
+  for (uint32_t i = 0; i < st->nsyms; i++) if ((sy[i].t & 0xee) == 0x0e && !strcmp(b + st->stroff + sy[i].x, name)) return (void *)(sy[i].v + sl); return 0; }
+static void zusatz_an(const MH *h) {
+  intptr_t sl = _dyld_get_image_vmaddr_slide(0); zv_ = dlsym(RTLD_MAIN_ONLY, "a2x_imp_is_variadic"); platz_ = dlsym(RTLD_MAIN_ONLY, "a2x_region_room"); spf_ = hostname_(h, sl, "___arm_sp");
+  if (!zv_ || !platz_ || !spf_) { sag("Zusatzargumente: Uebersetzer unbekannt"); return; } sag("Zusatzargumente: %d Stelle(n)", haken(h, sl, "_ffi_call", (void *)mein_ffi)); }
+
+// ---- 8. Ende einer Swift-Aufgabengruppe
+// Bei "Optional von etwas mit Objekt-Zeiger" schreibt die Intel-Laufzeit fuer "keine weiteren" eine 2 (Bit 0 ist auf Intel vergeben), ARM-Programme vergleichen mit 1. Der Finder nahm
+// die 2 als Objekt und stuerzte ab. Hier wird genau dieser eine Vergleich im Speicher des Finders geaendert; passt das Muster nicht genau einmal, bleibt alles, wie es ist.
+static void listenende(void) {
+  static const struct { const char *prog; uint32_t m[4]; int k; uint32_t alt, neu; } T[] = {
+    { "Finder", { 0xa9c4d713, 0xf9404717, 0xf10006bf, 0x540004c1 }, 2, 0xf10006bf, 0xf1000abf }, // cmp x21,#1 -> #2
+#ifdef PROBE
+    { "a_arm", { 0xa9c4de75, 0xb40000d7, 0xaa1503f9, 0xf10006ff }, 3, 0xf10006ff, 0xf1000aff },
+#endif
+  };
+  for (unsigned i = 0; i < sizeof T / sizeof *T; i++) { if (strcmp(getprogname(), T[i].prog)) continue; uint32_t *f = 0; int n = 0; intptr_t *vs = dlsym(RTLD_MAIN_ONLY, "a2x_alias_delta"); // a2x sperrt Seiten mit Programmcode und liest sie um diesen Abstand versetzt
+    for (int r = 0; r < 2; r++) { intptr_t vz = r ? (vs ? *vs : 0) : 0; if (r && !vz) break; uintptr_t a = ab + vz, ende = ae + vz;
+    while (a < ende) { mach_vm_address_t b = a; mach_vm_size_t g = 0; vm_region_basic_info_data_64_t v; mach_msg_type_number_t c = VM_REGION_BASIC_INFO_COUNT_64; mach_port_t o;
+      if (mach_vm_region(mach_task_self(), &b, &g, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&v, &c, &o) || b >= ende) break; uintptr_t s = b < a ? a : b, e = b + g > ende ? ende : b + g;
+      if (v.protection & VM_PROT_READ) for (uint32_t *q = (uint32_t *)s; (uintptr_t)(q + 4) <= e; q++) if (*q == T[i].m[0] && !memcmp(q, T[i].m, 16)) { f = q; n++; } a = b + g; } }
+    if (n != 1) { sag("Listenende: %d Stellen statt einer, nichts geaendert", n); continue; }
+    sag("Listenende: %s", f[T[i].k] == T[i].alt && setze(f + T[i].k, &T[i].neu, 4) && f[T[i].k] == T[i].neu ? "berichtigt" : "NICHT berichtigt (Speicher gesperrt)"); } }
+
+// ---- 9. Vorschau: fehlendes Apple-Framework SpatialPreview (Vision Pro)
+// a2x fuehrt eine Liste der Stellen, an denen eine Funktion fehlt (Adresse der Stelle, Name). Was unser Ersatz kennt, wird dort eingetragen.
+static void fehlende(const char *pfad, const char *anfang) {
+  uint8_t *p = dlsym(RTLD_MAIN_ONLY, "a2x_missing_slot_note"); uint32_t *z = 0; struct { void **ort; const char *name; } *t = 0; if (!p) { sag("Ersatz: Uebersetzer unbekannt"); return; }
+  for (int i = 0; i < 120 && !(z && t); i++) { if (!z && p[i] == 0x44 && p[i + 1] == 0x8b && p[i + 2] == 0x3d) z = (void *)(p + i + 7 + *(int32_t *)(p + i + 3)); if (!t && p[i] == 0x48 && p[i + 1] == 0x8d && p[i + 2] == 0x0d) t = (void *)(p + i + 7 + *(int32_t *)(p + i + 3)); }
+  if (!z || !t || !lesbar(z, 4) || *z > 8192) { sag("Ersatz: Liste nicht gefunden"); return; }
+  void *g = 0; int n = 0, da = 0, rest = 0; size_t al = strlen(anfang);
+  for (uint32_t i = 0; i < *z; i++) { const char *s = t[i].name; if (!s) continue; if (*s == '_') s++; if (strncmp(s, anfang, al)) { rest++; if (laut) sag("  fehlt weiterhin: %s", t[i].name); continue; } da++;
+    if (!g && !(g = dlopen(pfad, RTLD_NOW | RTLD_LOCAL))) { sag("Ersatz: %s", dlerror()); return; }
+    void *f = dlsym(g, s); if (f && t[i].ort && lesbar(t[i].ort, 8) && setze(t[i].ort, &f, 8)) n++; else sag("Ersatz: %s nicht eingetragen", s); }
+  sag("Ersatz: %d von %d Stellen eingetragen, %d andere fehlen", n, da, rest); }
+
 __attribute__((constructor)) static void start(void) {
   laut = getenv("M27_LAUT") != 0; L = os_log_create("com.mac27.hilfe", "a2x"); const char *aus = getenv("M27_HILFE_AUS"); int maske = aus ? atoi(aus) : 0;
   if (!strcmp(getprogname(), "WindowServer")) { if (maske & 32) sag("Glas: ausgeschaltet"); else _dyld_register_func_for_add_image(glas_bild); return; } // im WindowServer nur das Glas, sonst nichts
   if (!strcmp(getprogname(), "ControlCenter")) { if (maske & 64) sag("Kontrollzentrum: ausgeschaltet"); else if (zu_oft()) sag("zu viele Neustarts, Hilfe bleibt aus"); else kontrollzentrum(); return; }
+  if (!strcmp(getprogname(), "Preview")) { // nur diese zwei Teile; keine Notbremse, denn ohne den Ersatz stuerzt die Vorschau sicher ab
+    const MH *v = (const MH *)_dyld_get_image_header(0); if (v && v->filetype == MH_EXECUTE && v->cputype == CPU_TYPE_X86_64) { if (!(maske & 128)) zusatz_an(v); if (!(maske & 512)) fehlende(getenv("M27_ERSATZ") ? getenv("M27_ERSATZ") : "/Library/NullMoth/lib/spatialvorschau.dylib", "$s14SpatialPreview"); } return; }
   setenv("RB_DISABLE_GPU", "1", 1); // RenderBox von 27 setzt Apple-Grafikchips voraus (Bildinhalt zuruecklesen)
   if (zu_oft()) { sag("zu viele Neustarts, Hilfe bleibt aus"); return; }
   const MH *h = (const MH *)_dyld_get_image_header(0); if (!h || h->filetype != MH_EXECUTE || h->cputype != CPU_TYPE_X86_64) return;
   uintptr_t *tb = dlsym(RTLD_MAIN_ONLY, "__arm_text_base"), *ts = dlsym(RTLD_MAIN_ONLY, "__arm_text_size"); char *ms = dlsym(RTLD_MAIN_ONLY, "__arm2x86_objc_msgSend"), *me = dlsym(RTLD_MAIN_ONLY, "__arm2x86_objc_msgSendSuper2");
   cb_ = dlsym(RTLD_MAIN_ONLY, "__arm2x86_cb"); nah_ = dlsym(RTLD_MAIN_ONLY, "__arm2x86_cb_near");
   if (!(maske & 1) && ms && me && me > ms) { von_ = (uintptr_t)ms; bis_ = (uintptr_t)me; sag("Selbstzeiger: %d Stelle(n) umgelenkt", haken(h, _dyld_get_image_vmaddr_slide(0), "_memcpy", (void *)kopie)); }
+  if (!(maske & 128) && strcmp(getprogname(), "loginwindow")) zusatz_an(h); // das Anmeldeprogramm bleibt, wie es war: stuerzt es ab, endet die Sitzung
   // 3: Stelle suchen, an der a2x aus einem Aufruf zurueckkehrt (Befehlsfolge muss genau einmal vorkommen)
   if (!(maske & 8)) { unsigned long g = 0; uint8_t *t = getsectiondata(h, "__TEXT", "__text", &g), *f = 0; int za = 0; static const uint8_t m[] = { 0x49,0x89,0x06,0x49,0x89,0x56,0x08,0xf3,0x0f,0x7e,0xc0,0x66,0x0f,0x7f,0x03,0xf3,0x0f,0x7e,0xc1,0x66,0x0f,0x7f,0x43,0x10 };
     for (uint8_t *q = t; q && (q = memmem(q, g - (size_t)(q - t), m, sizeof m)); q++) { f = q; za++; }
@@ -215,6 +284,7 @@ __attribute__((constructor)) static void start(void) {
     if (za == 1 && cg) { nach_ = (uintptr_t)f; box_ = (CGRect_ (*)(void *))cg; int hk = haken(h, _dyld_get_image_vmaddr_slide(0), "_dlsym", (void *)mein_dlsym); sag("Rechteck-Rueckgabe: %d Stelle(n), %d Importe", hk, importe(cg, (void *)box_sprung)); } else sag("Rechteck-Rueckgabe: Uebersetzer unbekannt (%d)", za); }
   if (!tb || !ts || !cb_ || !nah_) { sag("Uebersetzer unbekannt, Tabellen unveraendert"); return; }
   ab = *tb; ae = ab + *ts; sag("Programm: Text %lx-%lx", ab, ae);
+  if (!(maske & 256)) listenende();
   if (!(maske & 16)) { mach_timebase_info_data_t z; if (!mach_timebase_info(&z) && z.numer && !pthread_key_create(&uhr_, 0)) { takt_ = 20000000ULL * z.denom / z.numer; sag("Nachfragen: %d Stelle(n)", haken(h, _dyld_get_image_vmaddr_slide(0), "_thread_get_exception_ports", (void *)mein_ports)); } }
   if (maske & 2) return;
   unsigned long n = 0; int32_t *p = ab ? proto(&n) : 0; if (!p || !lesbar(p, 4)) { sag("keine Swift-Tabellen"); return; }
